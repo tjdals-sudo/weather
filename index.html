@@ -148,6 +148,7 @@
   .star { font: inherit; font-size: 12px; padding: 5px 12px; border-radius: 99px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; }
   .star.on { border-color: var(--text); color: var(--text); font-weight: 500; }
   .hero .place { display: flex; justify-content: space-between; align-items: center; }
+  .acts { display: flex; gap: 6px; }
 
   /* 우산 배너 */
   .banner { margin: 6px 0 4px; padding: 14px 18px; border-radius: 16px; font-size: 14px; font-weight: 500; background: var(--navy); color: var(--on-navy); display: flex; align-items: center; gap: 10px; }
@@ -180,6 +181,15 @@
   .who b { font-weight: 600; }
   .tips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 16px; }
   .tips span { padding: 6px 12px; background: var(--soft); border-radius: 99px; font-size: 13px; }
+  .commute { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .commute > div + div { padding-left: 18px; border-left: 1px solid var(--line); }
+  .cm-when { font-size: 13px; color: var(--muted); }
+  .cm-row { display: flex; align-items: center; gap: 8px; margin: 8px 0 6px; }
+  .cm-row .wi { font-size: 28px; }
+  .cm-row strong { font-size: 24px; font-weight: 400; letter-spacing: -.02em; }
+  .cm-row em { font-style: normal; font-size: 13px; color: var(--muted); }
+  .cm-rain { font-size: 13px; color: var(--muted); }
+  .cm-rain.wet { color: var(--accent); font-weight: 600; }
   .h2-sub { font-weight: 400; color: var(--muted); margin-left: 8px; font-size: 13px; }
   .sun-arc { display: block; width: 100%; height: auto; overflow: visible; }
   .sun-arc .track { fill: none; stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 2 5; stroke-linecap: round; }
@@ -624,7 +634,7 @@ async function load(lat, lon, name) {
   try {
     const q = '/v1/forecast?latitude=' + lat + '&longitude=' + lon +
       '&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,pressure_msl,is_day' +
-      '&hourly=temperature_2m,precipitation_probability,weather_code,is_day' +
+      '&hourly=temperature_2m,apparent_temperature,precipitation_probability,weather_code,is_day' +
       '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,sunrise,sunset,uv_index_max' +
       '&past_days=1&forecast_days=7&timezone=auto';
     // 기본 서버가 멈추면 같은 형식을 주는 open-meteo 보조 서버로
@@ -726,7 +736,7 @@ function render(w, air, name) {
     '<div>' +
     banners.map(b => '<div class="banner">' + b[0] + '<span>' + b[1] + '</span></div>').join('') +
     '<section class="card hero"><div class="place"><span>' + esc(name) + '</span>' +
-      (name !== '현재 위치' ? '<button class="star" id="star"></button>' : '') + '</div>' +
+      '<span class="acts"><button class="star" id="share">공유</button>' + (name !== '현재 위치' ? '<button class="star" id="star"></button>' : '') + '</span></div>' +
       '<div class="now"><div class="icon">' + wi(c.weather_code, c.is_day) + '</div><div><div class="temp">' + r1(c.temperature_2m) + '°</div>' +
       '<div class="desc">체감 ' + r1(c.apparent_temperature) + '° · ' + desc + '</div></div></div>' +
       '<div class="headline">' + headline + '</div>' +
@@ -741,6 +751,7 @@ function render(w, air, name) {
       '<div class="stat"><span>기압</span><strong>' + r0(c.pressure_msl) + ' <em>hPa</em></strong></div>' +
       '<div class="stat"><span>자외선 최고</span><strong>' + r0(uv) + '</strong><em>' + uvText + '</em></div>' +
       '</div></section>' +
+    commuteHTML(h, t0, hour) +
     '<section class="card"><h2>시간별 예보 (24시간)</h2><div class="hours">' + nextHours.join('') + '</div></section>' +
     '<section class="card"><h2>주간 예보<span class="h2-sub">누르면 시간별</span></h2>' + week + '</section>' +
 
@@ -753,8 +764,39 @@ function render(w, air, name) {
     '</div>';
 
   drawChart(yest, today, hour, c.temperature_2m);
+  // 공유: 휴대폰 공유 창, 안 되면 클립보드 복사
+  let b = OUTFIT_BANDS.findIndex(t => c.apparent_temperature >= t);
+  if (b < 0) b = OUTFIT_BANDS.length;
+  const shareText = name + ' 지금 ' + r1(c.temperature_2m) + '° (체감 ' + r1(c.apparent_temperature) + '°, ' + desc + ')\n' +
+    '최고 ' + r0(d.temperature_2m_max[1]) + '° / 최저 ' + r0(d.temperature_2m_min[1]) + '°, ' + headline.replace(/<\/?b>/g, '') + '\n' +
+    banners.map(x => x[1] + '\n').join('') + '옷차림: ' + OUTFIT[b][2];
+  document.getElementById('share').addEventListener('click', async e => {
+    const btn = e.currentTarget, url = location.origin + location.pathname;
+    try {
+      if (navigator.share) return await navigator.share({ title: '오늘의 날씨', text: shareText, url });
+      await navigator.clipboard.writeText(shareText + '\n' + url);
+      btn.textContent = '복사됨'; setTimeout(() => { btn.textContent = '공유'; }, 2000);
+    } catch (err) {} // 공유 창을 닫은 경우
+  });
   bindStar();
   renderFavs();
+}
+
+// 출퇴근길: 앞으로 36시간 안의 평일 오전 8시·오후 6시 중 가까운 두 번
+function commuteHTML(h, t0, hour) {
+  const slots = [];
+  for (let i = t0 + hour; i < Math.min(t0 + hour + 36, h.time.length) && slots.length < 2; i++) {
+    const hh = +h.time[i].slice(11, 13), dow = new Date(h.time[i].slice(0, 10) + 'T00:00').getDay();
+    if ((hh === 8 || hh === 18) && dow > 0 && dow < 6) slots.push(i);
+  }
+  if (!slots.length) return '';
+  return '<section class="card"><h2>출퇴근길</h2><div class="commute">' + slots.map(i => {
+    const p = h.precipitation_probability[i], feels = h.apparent_temperature ? h.apparent_temperature[i] : null;
+    return '<div><span class="cm-when">' + (+h.time[i].slice(11, 13) === 8 ? '출근길' : '퇴근길') + ' · ' + whenText(h, i, t0) + '</span>' +
+      '<div class="cm-row">' + wi(h.weather_code[i], h.is_day ? h.is_day[i] : 1, wmo(h.weather_code[i])[1]) + '<strong>' + r0(h.temperature_2m[i]) + '°</strong>' +
+      (feels != null ? '<em>체감 ' + r0(feels) + '°</em>' : '') + '</div>' +
+      '<span class="cm-rain' + (p >= 50 ? ' wet' : '') + '">' + (p >= 50 ? '우산 챙기세요 · ' : '') + '비 ' + p + '%</span></div>';
+  }).join('') + '</div></section>';
 }
 
 // 해가 하늘 어디쯤 있는지 반원 위에 표시
