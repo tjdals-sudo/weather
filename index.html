@@ -110,16 +110,23 @@
   .hours { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: none; scroll-snap-type: x proximity; }
   .hours::-webkit-scrollbar { display: none; }
   .hour { scroll-snap-align: start; flex: 0 0 58px; text-align: center; padding: 12px 0; border-radius: 99px; font-size: 13px; }
-  .hour:first-child { background: var(--navy); color: var(--on-navy); }
-  .hour:first-child .wi { color: inherit; }
-  .hour:first-child .wi [style], .banner .wi [style] { stroke: currentColor !important; }
-  .hour:first-child .t, .hour:first-child .p { color: inherit; opacity: .75; }
+  .hour.cur { background: var(--navy); color: var(--on-navy); }
+  .hour.cur .wi { color: inherit; }
+  .hour.cur .wi [style], .banner .wi [style] { stroke: currentColor !important; }
+  .hour.cur .t, .hour.cur .p { color: inherit; opacity: .75; }
   .hour .t { color: var(--muted); }
   .hour .t .next { color: var(--today); font-weight: 600; white-space: nowrap; }
   .hour .i { font-size: 24px; margin: 7px 0; display: flex; justify-content: center; }
   .hour .p { color: var(--accent); font-size: 11px; min-height: 16px; }
-  .day { display: grid; grid-template-columns: 52px 30px 1fr 48px 96px; align-items: center; gap: 8px; padding: 12px 0; border-top: 1px solid var(--line); font-size: 14px; }
-  .day:first-of-type { border-top: 0; }
+  .dayd { border-top: 1px solid var(--line); }
+  .dayd:first-of-type { border-top: 0; }
+  .day { display: grid; grid-template-columns: 52px 30px 1fr 48px 96px 12px; align-items: center; gap: 8px; padding: 12px 0; font-size: 14px; cursor: pointer; list-style: none; border-radius: 8px; }
+  .day::-webkit-details-marker { display: none; }
+  .day .chev { color: var(--muted); font-size: 16px; text-align: center; transition: transform .2s; }
+  .dayd[open] .chev { transform: rotate(90deg); }
+  .dayd[open] .dow { color: var(--today); font-weight: 600; }
+  .dayd .hours { padding: 2px 0 14px; }
+  .day:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
   .day .rain { color: var(--accent); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
   .day .ic { font-size: 22px; }
   .bar { position: relative; height: 4px; border-radius: 2px; background: var(--soft); }
@@ -187,7 +194,7 @@
   .sun-meta div:last-child { text-align: right; }
   .status { text-align: center; color: var(--muted); padding: 40px 0; }
   @media (max-width: 520px) {
-    .day { grid-template-columns: 40px 26px 1fr 42px 84px; gap: 6px; font-size: 13px; }
+    .day { grid-template-columns: 40px 26px 1fr 42px 84px 10px; gap: 6px; font-size: 13px; }
   }
 </style>
 </head>
@@ -621,7 +628,14 @@ async function load(lat, lon, name) {
       '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,sunrise,sunset,uv_index_max' +
       '&past_days=1&forecast_days=7&timezone=auto';
     // 기본 서버가 멈추면 같은 형식을 주는 open-meteo 보조 서버로
-    const w = getJSON('https://api.open-meteo.com' + q).catch(() => getJSON('https://previous-runs-api.open-meteo.com' + q));
+    // 한 번 실패하면 10분 동안은 기다리지 않고 보조 서버로 바로 (새로고침해도 유지)
+    let down = 0;
+    try { down = +localStorage.getItem('apiDown') || 0; } catch (e) {}
+    const tryMain = Date.now() - down > 10 * 60 * 1000;
+    const w = (tryMain ? getJSON('https://api.open-meteo.com' + q) : Promise.reject()).catch(() => {
+      if (tryMain) try { localStorage.setItem('apiDown', Date.now()); } catch (e) {}
+      return getJSON('https://previous-runs-api.open-meteo.com' + q);
+    });
     const a = getJSON('https://air-quality-api.open-meteo.com/v1/air-quality?latitude=' + lat + '&longitude=' + lon +
       '&current=pm10,pm2_5,ozone,nitrogen_dioxide,sulphur_dioxide,carbon_monoxide&timezone=auto').catch(() => null);
     const wj = await w, aj = await a;
@@ -659,12 +673,17 @@ function render(w, air, name) {
   const minDiff = d.temperature_2m_min[1] - d.temperature_2m_min[0];
   const sign = n => (n > 0 ? '+' : '') + r1(n) + '°';
 
-  const nextHours = [];
-  for (let i = t0 + hour; i < t0 + hour + 24 && i < h.time.length; i++) {
+  const hourCell = (i, label) => {
     const p = h.precipitation_probability[i];
-    nextHours.push('<div class="hour"><div class="t">' + (i === t0 + hour ? '지금' : h.time[i].endsWith('T00:00') ? '<b class="next">내일 0시</b>' : parseInt(h.time[i].slice(11, 13), 10) + '시') +
-      '</div><div class="i">' + wi(h.weather_code[i], h.is_day ? h.is_day[i] : 1, wmo(h.weather_code[i])[1]) + '</div><div><b>' + r0(h.temperature_2m[i]) + '°</b></div><div class="p">' + (p >= 10 ? p + '%' : '') + '</div></div>');
-  }
+    return '<div class="hour' + (i === t0 + hour ? ' cur' : '') + '"><div class="t">' + label + '</div><div class="i">' + wi(h.weather_code[i], h.is_day ? h.is_day[i] : 1, wmo(h.weather_code[i])[1]) +
+      '</div><div><b>' + r0(h.temperature_2m[i]) + '°</b></div><div class="p">' + (p >= 10 ? p + '%' : '') + '</div></div>';
+  };
+  const nextHours = [];
+  for (let i = t0 + hour; i < t0 + hour + 24 && i < h.time.length; i++)
+    nextHours.push(hourCell(i, i === t0 + hour ? '지금' : h.time[i].endsWith('T00:00') ? '<b class="next">내일 0시</b>' : +h.time[i].slice(11, 13) + '시'));
+  // 주간 예보 한 줄을 펼치면 보여줄 그날 시간별 (오늘은 지금부터)
+  const dayHours = (dt, today) => h.time.map((t, i) => i).filter(i => h.time[i].startsWith(dt) && (!today || i >= t0 + hour))
+    .map(i => hourCell(i, i === t0 + hour ? '지금' : +h.time[i].slice(11, 13) + '시')).join('');
 
   const lo = Math.min(...d.temperature_2m_min.slice(1)), hi = Math.max(...d.temperature_2m_max.slice(1));
   const week = d.time.slice(1).map((dt, k) => {
@@ -673,10 +692,11 @@ function render(w, air, name) {
     const l = (d.temperature_2m_min[i] - lo) / (hi - lo || 1) * 100;
     const r = (d.temperature_2m_max[i] - lo) / (hi - lo || 1) * 100;
     const p = d.precipitation_probability_max[i];
-    return '<div class="day"><span>' + dow + '</span><span class="ic">' + wi(d.weather_code[i], 1, wmo(d.weather_code[i])[1]) + '</span>' +
+    return '<details class="dayd"><summary class="day"><span class="dow">' + dow + '</span><span class="ic">' + wi(d.weather_code[i], 1, wmo(d.weather_code[i])[1]) + '</span>' +
       '<div class="bar"><i style="left:' + l + '%;width:' + Math.max(r - l, 4) + '%"></i></div>' +
       '<span class="rain">' + (p >= 10 ? p + '%' : '') + '</span>' +
-      '<span class="range"><span>' + r0(d.temperature_2m_min[i]) + '°</span> / ' + r0(d.temperature_2m_max[i]) + '°</span></div>';
+      '<span class="range"><span>' + r0(d.temperature_2m_min[i]) + '°</span> / ' + r0(d.temperature_2m_max[i]) + '°</span><span class="chev" aria-hidden="true">›</span></summary>' +
+      '<div class="hours">' + dayHours(dt, k === 0) + '</div></details>';
   }).join('');
 
   let aqGrade = 0;
@@ -722,7 +742,7 @@ function render(w, air, name) {
       '<div class="stat"><span>자외선 최고</span><strong>' + r0(uv) + '</strong><em>' + uvText + '</em></div>' +
       '</div></section>' +
     '<section class="card"><h2>시간별 예보 (24시간)</h2><div class="hours">' + nextHours.join('') + '</div></section>' +
-    '<section class="card"><h2>주간 예보</h2>' + week + '</section>' +
+    '<section class="card"><h2>주간 예보<span class="h2-sub">누르면 시간별</span></h2>' + week + '</section>' +
 
     outfitHTML(c, d, aqGrade) +
     foodHTML(c, theme, aqGrade) +
